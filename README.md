@@ -1,0 +1,53 @@
+# Outreach Dashboard
+
+Web dashboard for the Lightwork Homes Health cold email outreach system.
+
+## Features
+
+- **Pipeline View**: Kanban-style board showing leads across all stages (New → Won/Lost/Ghosted)
+- **List View**: Sortable table of all leads with key details
+- **Calendar View**: Follow-up schedule organized by date
+- **Real-time Stats**: Total leads, active pipeline, conversion rate, average touches
+- **Campaign Filtering**: Filter leads by campaign
+- **Auto-refresh**: Updates every 30 seconds
+
+## Tech Stack
+
+- Next.js 15 (App Router)
+- TypeScript
+- Tailwind CSS
+- Vercel deployment
+
+## Local Development
+
+```bash
+npm install
+npm run dev
+```
+
+Open http://localhost:3000
+
+## Deployment
+
+Deployed to Vercel. Push to `main` branch triggers auto-deployment.
+
+## Data Source
+
+Reads from `../leads.json` (managed by the `outreach` CLI).
+
+## Status Legend
+
+- **New**: Just added, not yet researched
+- **Researched**: LinkedIn/web research completed
+- **Enriched**: Email found via Prospeo
+- **Drafted**: Email draft generated
+- **Contacted**: First email sent
+- **Replied**: Lead responded
+- **Meeting**: Meeting scheduled
+- **Won**: Converted to customer
+- **Lost**: Not interested
+- **Ghosted**: No response after breakup email
+
+---
+
+Built by Bobby for Jay @ Lightwork Homes Health
