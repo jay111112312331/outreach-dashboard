@@ -4,6 +4,7 @@ Web dashboard for the Lightwork Homes Health cold email outreach system.
 
 ## Features
 
+- **Focus View**: Revenue-first action board for overdue follow-ups, due-today leads, warm conversations, and stale active leads
 - **Pipeline View**: Kanban-style board showing leads across all stages (New → Won/Lost/Ghosted)
 - **List View**: Sortable table of all leads with key details
 - **Calendar View**: Follow-up schedule organized by date
