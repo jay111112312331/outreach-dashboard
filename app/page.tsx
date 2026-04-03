@@ -67,6 +67,21 @@ interface FocusGroups {
 
 type FocusBucket = keyof FocusGroups;
 
+interface LeadActionContext {
+  source: 'draft' | 'touch' | 'note' | 'none';
+  label: string;
+  headline: string;
+  detail?: string;
+}
+
+interface QueueItem {
+  lead: Lead;
+  actionLabel: string;
+  priorityLabel: string;
+  priorityClassName: string;
+  context: LeadActionContext;
+}
+
 const VIEW_OPTIONS: Array<{ key: DashboardView; label: string }> = [
   { key: 'focus', label: 'Focus' },
   { key: 'pipeline', label: 'Pipeline' },
@@ -150,6 +165,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<DashboardView>('focus');
   const [selectedCampaign, setSelectedCampaign] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const fetchLeads = useCallback(async () => {
     try {
@@ -214,21 +230,29 @@ export default function Dashboard() {
     ),
   ];
 
-  const filteredLeads =
+  const campaignFilteredLeads =
     selectedCampaign === 'all'
       ? leads
       : leads.filter((lead) => (lead.campaign?.trim() ?? '') === selectedCampaign);
+  const normalizedSearchQuery = searchQuery.trim().toLowerCase();
+  const filteredLeads = normalizedSearchQuery
+    ? campaignFilteredLeads.filter((lead) => matchesLeadSearch(lead, normalizedSearchQuery))
+    : campaignFilteredLeads;
 
   const activeLeads = filteredLeads.filter((lead) => isActiveLead(lead.status));
   const today = new Date();
   const focusGroups = createFocusGroups(activeLeads, today);
+  const actionQueue = createActionQueue(activeLeads, today);
   const lastUpdatedLabel = formatDateTime(data.meta?.updated);
+  const resultsLabel = `${filteredLeads.length} ${
+    filteredLeads.length === 1 ? 'lead' : 'leads'
+  } visible`;
 
   const summaryCards = [
     {
       label: 'Total Leads',
       value: filteredLeads.length,
-      note: 'All leads in the selected campaign view.',
+      note: 'Leads matching the current campaign and search filters.',
       style: SUMMARY_CARD_STYLES.default,
     },
     {
@@ -294,17 +318,61 @@ export default function Dashboard() {
           </div>
 
           <div className="mt-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <select
-              value={selectedCampaign}
-              onChange={(event) => setSelectedCampaign(event.target.value)}
-              className="rounded-lg border border-gray-300 px-4 py-2 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-            >
-              {campaigns.map((campaign) => (
-                <option key={campaign} value={campaign}>
-                  {campaign === 'all' ? 'All Campaigns' : campaign}
-                </option>
-              ))}
-            </select>
+            <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-center">
+              <label className="relative flex-1">
+                <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-gray-400">
+                  <svg
+                    aria-hidden="true"
+                    className="h-4 w-4"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      d="M14.1667 14.167L17.5 17.5003"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                      strokeLinecap="round"
+                    />
+                    <circle
+                      cx="8.75"
+                      cy="8.75"
+                      r="5.83333"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                    />
+                  </svg>
+                </span>
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder="Search name, company, domain, or email"
+                  className="w-full rounded-xl border border-gray-300 bg-white py-2.5 pr-16 pl-10 text-sm text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 focus:outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute inset-y-0 right-3 text-sm font-medium text-gray-500 transition hover:text-gray-700"
+                  >
+                    Clear
+                  </button>
+                )}
+              </label>
+
+              <select
+                value={selectedCampaign}
+                onChange={(event) => setSelectedCampaign(event.target.value)}
+                className="rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-700 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 focus:outline-none"
+              >
+                {campaigns.map((campaign) => (
+                  <option key={campaign} value={campaign}>
+                    {campaign === 'all' ? 'All Campaigns' : campaign}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <div className="flex flex-wrap gap-2">
               {VIEW_OPTIONS.map((option) => (
@@ -322,11 +390,15 @@ export default function Dashboard() {
               ))}
             </div>
           </div>
+
+          <p className="mt-3 text-sm text-gray-500">{resultsLabel}</p>
         </div>
       </div>
 
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        {view === 'focus' && <FocusView focusGroups={focusGroups} today={today} />}
+        {view === 'focus' && (
+          <FocusView focusGroups={focusGroups} actionQueue={actionQueue} today={today} />
+        )}
         {view === 'pipeline' && <PipelineView leads={filteredLeads} />}
         {view === 'list' && <ListView leads={filteredLeads} />}
         {view === 'calendar' && <CalendarView leads={filteredLeads} />}
@@ -359,16 +431,55 @@ function SummaryCard({
   );
 }
 
-function FocusView({ focusGroups, today }: { focusGroups: FocusGroups; today: Date }) {
+function FocusView({
+  focusGroups,
+  actionQueue,
+  today,
+}: {
+  focusGroups: FocusGroups;
+  actionQueue: QueueItem[];
+  today: Date;
+}) {
   const sections: FocusBucket[] = ['overdue', 'dueToday', 'warm', 'stale'];
 
   return (
     <div className="space-y-6">
       <div className="rounded-2xl border border-gray-200 bg-white p-5">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <h2 className="text-lg font-semibold text-gray-900">Today plan</h2>
+            <p className="mt-1 text-sm text-gray-500">
+              Best next leads to work now, ranked by urgency, warmth, and how ready the next touch
+              is.
+            </p>
+          </div>
+          <span className="inline-flex w-fit rounded-full bg-gray-100 px-3 py-1 text-sm font-medium text-gray-700">
+            {actionQueue.length} next up
+          </span>
+        </div>
+
+        <div className="mt-5">
+          {actionQueue.length > 0 ? (
+            <div className="space-y-3">
+              {actionQueue.map((item, index) => (
+                <ActionQueueItem
+                  key={getLeadKey(item.lead, `queue-${index}`)}
+                  item={item}
+                  index={index}
+                />
+              ))}
+            </div>
+          ) : (
+            <EmptyState>No active leads match the current filters.</EmptyState>
+          )}
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-gray-200 bg-white p-5">
         <h2 className="text-lg font-semibold text-gray-900">Revenue focus</h2>
         <p className="mt-1 text-sm text-gray-500">
-          Lead groups are ranked by urgency using follow-up timing, conversation stage, and
-          inactivity. A lead can appear in more than one section when it needs attention.
+          Lead groups are ranked by follow-up timing, conversation stage, and inactivity. A lead
+          can appear in more than one section when it needs attention.
         </p>
       </div>
 
@@ -667,6 +778,52 @@ function FocusLeadCard({
   );
 }
 
+function ActionQueueItem({ item, index }: { item: QueueItem; index: number }) {
+  const { lead, actionLabel, priorityLabel, priorityClassName, context } = item;
+  const status = getStatusDefinition(lead.status);
+  const touches = getTouchesCount(lead);
+  const followupLabel = lead.next_followup ? formatDateLabel(lead.next_followup) : null;
+
+  return (
+    <article className="rounded-xl border border-gray-200 bg-gray-50/80 p-4">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gray-900 text-xs font-semibold text-white">
+              {index + 1}
+            </span>
+            <p className="truncate text-sm font-semibold text-gray-900">{getLeadName(lead)}</p>
+            <span className="rounded-full bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-700">
+              {actionLabel}
+            </span>
+          </div>
+
+          <p className="mt-2 truncate text-sm text-gray-600">{getLeadSubtitle(lead)}</p>
+
+          <div className="mt-3 rounded-xl border border-gray-200 bg-white px-3 py-3">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-gray-500">
+              {context.label}
+            </p>
+            <p className="mt-1 text-sm font-medium text-gray-900">{context.headline}</p>
+            {context.detail && <p className="mt-1 text-sm text-gray-600">{context.detail}</p>}
+          </div>
+
+          {lead.email?.trim() && (
+            <p className="mt-3 truncate text-xs text-gray-500">{lead.email.trim()}</p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-2 lg:max-w-xs lg:justify-end">
+          <MetaPill className={priorityClassName}>{priorityLabel}</MetaPill>
+          <MetaPill className={status.color}>{status.label}</MetaPill>
+          {followupLabel && <MetaPill>Follow-up {followupLabel}</MetaPill>}
+          {touches > 0 && <MetaPill>{touches} touches</MetaPill>}
+        </div>
+      </div>
+    </article>
+  );
+}
+
 function LeadCard({ lead }: { lead: Lead }) {
   const status = getStatusDefinition(lead.status);
   const touches = getTouchesCount(lead);
@@ -707,6 +864,47 @@ function EmptyState({ children }: { children: ReactNode }) {
       {children}
     </div>
   );
+}
+
+function createActionQueue(leads: Lead[], today: Date) {
+  return leads
+    .map((lead) => ({
+      lead,
+      score: getActionQueueScore(lead, today),
+    }))
+    .sort((a, b) => {
+      if (b.score !== a.score) {
+        return b.score - a.score;
+      }
+
+      const followupCompare = compareNullableNumberAsc(
+        getDateStamp(a.lead.next_followup),
+        getDateStamp(b.lead.next_followup),
+      );
+
+      if (followupCompare !== 0) {
+        return followupCompare;
+      }
+
+      const statusCompare = compareNullableNumberAsc(
+        getStatusPriority(a.lead.status),
+        getStatusPriority(b.lead.status),
+      );
+
+      if (statusCompare !== 0) {
+        return statusCompare;
+      }
+
+      return getLeadName(a.lead).localeCompare(getLeadName(b.lead));
+    })
+    .slice(0, 6)
+    .map(({ lead }) => ({
+      lead,
+      actionLabel: getActionLabel(lead),
+      priorityLabel: getQueuePriorityLabel(lead, today),
+      priorityClassName: getQueuePriorityClass(lead, today),
+      context: getBestActionContext(lead),
+    }));
 }
 
 function createFocusGroups(leads: Lead[], today: Date): FocusGroups {
@@ -908,6 +1106,23 @@ function getTouchesCount(lead: Lead) {
   return typeof lead.touches === 'number' && Number.isFinite(lead.touches) ? lead.touches : 0;
 }
 
+function matchesLeadSearch(lead: Lead, query: string) {
+  const haystack = [
+    lead.name,
+    lead.first_name,
+    lead.last_name,
+    [lead.first_name, lead.last_name].filter(Boolean).join(' '),
+    lead.company,
+    lead.domain,
+    lead.email,
+  ]
+    .map((value) => value?.trim().toLowerCase())
+    .filter((value): value is string => Boolean(value))
+    .join(' ');
+
+  return haystack.includes(query);
+}
+
 function getStatusDefinition(status?: string): StatusDefinition | { label: string; color: string } {
   const knownStatus = STATUSES.find((item) => item.key === status);
 
@@ -935,6 +1150,187 @@ function getWarmPriority(status?: string) {
   }
 
   return 2;
+}
+
+function getActionQueueScore(lead: Lead, today: Date) {
+  const followupAge = getFollowupAgeDays(lead, today);
+  const updatedAge = getUpdatedAgeDays(lead, today);
+  const touches = getTouchesCount(lead);
+  const latestDraft = getLatestDraft(lead);
+
+  let score = 0;
+
+  if (followupAge !== null) {
+    if (followupAge > 0) {
+      score += 90 + Math.min(followupAge * 6, 36);
+    } else if (followupAge === 0) {
+      score += 80;
+    } else if (followupAge >= -2) {
+      score += 28;
+    }
+  }
+
+  if (lead.status === 'meeting') {
+    score += 44;
+  } else if (lead.status === 'replied') {
+    score += 38;
+  } else if (lead.status === 'contacted') {
+    score += 24;
+  } else if (lead.status === 'drafted') {
+    score += 18;
+  } else if (lead.status === 'enriched') {
+    score += 12;
+  } else if (lead.status === 'researched') {
+    score += 10;
+  } else if (lead.status === 'new') {
+    score += 6;
+  }
+
+  if (updatedAge !== null && updatedAge > 7) {
+    score += Math.min((updatedAge - 7) * 2, 16);
+  }
+
+  if (latestDraft && (latestDraft.subject?.trim() || latestDraft.body?.trim())) {
+    score += 12;
+  }
+
+  score += Math.min(touches, 6);
+
+  return score;
+}
+
+function getActionLabel(lead: Lead) {
+  const latestDraft = getLatestDraft(lead);
+
+  if (latestDraft && (latestDraft.subject?.trim() || latestDraft.body?.trim())) {
+    return lead.status === 'drafted' ? 'Send first draft' : 'Use draft now';
+  }
+
+  if (lead.status === 'meeting') {
+    return 'Advance conversation';
+  }
+
+  if (lead.status === 'replied') {
+    return 'Reply today';
+  }
+
+  if (lead.status === 'contacted') {
+    return 'Follow up';
+  }
+
+  if (lead.status === 'drafted') {
+    return 'Finish first email';
+  }
+
+  return 'Start outreach';
+}
+
+function getQueuePriorityLabel(lead: Lead, today: Date) {
+  const followupAge = getFollowupAgeDays(lead, today);
+  const updatedAge = getUpdatedAgeDays(lead, today);
+
+  if (followupAge !== null) {
+    if (followupAge > 0) {
+      return `${followupAge}d overdue`;
+    }
+
+    if (followupAge === 0) {
+      return 'Due today';
+    }
+  }
+
+  if (lead.status === 'meeting') {
+    return 'Meeting stage';
+  }
+
+  if (lead.status === 'replied') {
+    return 'Warm reply';
+  }
+
+  if (updatedAge !== null && updatedAge > 7) {
+    return `${updatedAge}d stale`;
+  }
+
+  if (lead.next_followup) {
+    return `Due ${formatDateLabel(lead.next_followup)}`;
+  }
+
+  return 'Ready now';
+}
+
+function getQueuePriorityClass(lead: Lead, today: Date) {
+  const followupAge = getFollowupAgeDays(lead, today);
+  const updatedAge = getUpdatedAgeDays(lead, today);
+
+  if (followupAge !== null && followupAge > 0) {
+    return 'bg-red-100 text-red-700';
+  }
+
+  if (followupAge === 0) {
+    return 'bg-amber-100 text-amber-700';
+  }
+
+  if (WARM_STATUSES.has(lead.status ?? '')) {
+    return 'bg-emerald-100 text-emerald-700';
+  }
+
+  if (updatedAge !== null && updatedAge > 7) {
+    return 'bg-slate-200 text-slate-700';
+  }
+
+  return 'bg-blue-100 text-blue-700';
+}
+
+function getBestActionContext(lead: Lead): LeadActionContext {
+  const latestDraft = getLatestDraft(lead);
+
+  if (latestDraft && (latestDraft.subject?.trim() || latestDraft.body?.trim())) {
+    const subject = normalizeLeadText(latestDraft.subject);
+    const body = normalizeLeadText(latestDraft.body);
+
+    return {
+      source: 'draft',
+      label: 'Latest draft',
+      headline: subject ? `Subject: ${truncateText(subject, 96)}` : 'Draft body ready',
+      detail: body ? truncateText(body, 180) : undefined,
+    };
+  }
+
+  const latestTouch = getLatestTouch(lead);
+
+  if (latestTouch) {
+    const touchSummary = normalizeLeadText(latestTouch.note);
+    const touchType = normalizeLeadText(latestTouch.type);
+    const touchDate = latestTouch.date ? formatDateLabel(latestTouch.date) : null;
+    const headline = touchSummary || touchType || 'Recent touch recorded';
+    const detailParts = [touchType && touchSummary ? `Type: ${touchType}` : null, touchDate].filter(
+      (value): value is string => Boolean(value),
+    );
+
+    return {
+      source: 'touch',
+      label: 'Recent touch',
+      headline: truncateText(headline, 120),
+      detail: detailParts.length > 0 ? detailParts.join(' | ') : undefined,
+    };
+  }
+
+  const latestNote = getLatestNote(lead);
+
+  if (latestNote) {
+    return {
+      source: 'note',
+      label: 'Latest note',
+      headline: truncateText(latestNote, 140),
+    };
+  }
+
+  return {
+    source: 'none',
+    label: 'Next move',
+    headline: 'No draft or recent note yet',
+    detail: 'Use the lead stage and follow-up timing to decide the next touch.',
+  };
 }
 
 function getFocusPriorityLabel(section: FocusBucket, lead: Lead, today: Date) {
@@ -1007,6 +1403,91 @@ function getUpdatedAgeDays(lead: Lead, today: Date) {
   }
 
   return Math.floor((startOfDay(today).getTime() - startOfDay(updated).getTime()) / MS_PER_DAY);
+}
+
+function getLatestDraft(lead: Lead) {
+  if (!Array.isArray(lead.drafts) || lead.drafts.length === 0) {
+    return null;
+  }
+
+  return lead.drafts.reduce<LeadDraft | null>((latest, draft) => {
+    if (!latest) {
+      return draft;
+    }
+
+    const latestStamp = getDateStamp(latest.date);
+    const draftStamp = getDateStamp(draft.date);
+
+    if (latestStamp === null && draftStamp === null) {
+      return draft;
+    }
+
+    if (draftStamp === null) {
+      return latest;
+    }
+
+    if (latestStamp === null || draftStamp >= latestStamp) {
+      return draft;
+    }
+
+    return latest;
+  }, null);
+}
+
+function getLatestTouch(lead: Lead) {
+  if (!Array.isArray(lead.touches_log) || lead.touches_log.length === 0) {
+    return null;
+  }
+
+  return lead.touches_log.reduce<LeadTouch | null>((latest, touch) => {
+    if (!latest) {
+      return touch;
+    }
+
+    const latestStamp = getDateStamp(latest.date);
+    const touchStamp = getDateStamp(touch.date);
+
+    if (latestStamp === null && touchStamp === null) {
+      return touch;
+    }
+
+    if (touchStamp === null) {
+      return latest;
+    }
+
+    if (latestStamp === null || touchStamp >= latestStamp) {
+      return touch;
+    }
+
+    return latest;
+  }, null);
+}
+
+function getLatestNote(lead: Lead) {
+  if (!Array.isArray(lead.notes) || lead.notes.length === 0) {
+    return null;
+  }
+
+  return [...lead.notes]
+    .reverse()
+    .map((note) => normalizeLeadText(note))
+    .find((note): note is string => Boolean(note)) ?? null;
+}
+
+function normalizeLeadText(value?: string | null) {
+  if (!value) {
+    return '';
+  }
+
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+function truncateText(value: string, maxLength: number) {
+  if (value.length <= maxLength) {
+    return value;
+  }
+
+  return `${value.slice(0, maxLength - 3).trimEnd()}...`;
 }
 
 function parseLeadDate(value?: string | null) {
