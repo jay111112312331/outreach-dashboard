@@ -5,6 +5,7 @@ Web dashboard for the Lightwork Homes Health cold email outreach system.
 ## Features
 
 - **Today Plan / Action Queue**: Compact execution list at the top of Focus, ranked by urgency and warmth with draft or note context for the next touch
+- **Campaign Snapshot**: Ranked campaign cards showing where overdue work, warm conversations, and wins are concentrated
 - **Focus View**: Revenue-first action board for overdue follow-ups, due-today leads, warm conversations, and stale active leads
 - **Pipeline View**: Kanban-style board showing leads across all stages (New → Won/Lost/Ghosted)
 - **List View**: Sortable table of all leads with key details
@@ -46,6 +47,17 @@ The Focus view now includes a compact execution queue that prioritizes active le
 - Warmth, with replied and meeting-stage leads lifted toward the top
 - Existing action context, surfacing the latest draft subject/body when available
 - Recent activity context, falling back to the latest touch log or note when no draft exists
+
+## Campaign Snapshot Logic
+
+The dashboard also surfaces the top campaigns to focus on, ranked by:
+
+- Number of overdue follow-ups
+- Leads due today
+- Warm replied / meeting-stage conversations
+- Active pipeline volume and recorded wins
+
+Clicking a campaign card applies that campaign filter instantly.
 
 ## Status Legend
 

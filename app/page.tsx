@@ -82,6 +82,18 @@ interface QueueItem {
   context: LeadActionContext;
 }
 
+interface CampaignInsight {
+  campaign: string;
+  total: number;
+  active: number;
+  overdue: number;
+  dueToday: number;
+  warm: number;
+  won: number;
+  lost: number;
+  score: number;
+}
+
 const VIEW_OPTIONS: Array<{ key: DashboardView; label: string }> = [
   { key: 'focus', label: 'Focus' },
   { key: 'pipeline', label: 'Pipeline' },
@@ -243,6 +255,10 @@ export default function Dashboard() {
   const today = new Date();
   const focusGroups = createFocusGroups(activeLeads, today);
   const actionQueue = createActionQueue(activeLeads, today);
+  const campaignInsights = createCampaignInsights(
+    normalizedSearchQuery ? filteredLeads : leads,
+    today,
+  );
   const lastUpdatedLabel = formatDateTime(data.meta?.updated);
   const resultsLabel = `${filteredLeads.length} ${
     filteredLeads.length === 1 ? 'lead' : 'leads'
@@ -315,6 +331,42 @@ export default function Dashboard() {
                 valueClass={card.style.value}
               />
             ))}
+          </div>
+
+          <div className="mt-6 rounded-2xl border border-gray-200 bg-white p-5">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900">Campaign snapshot</h2>
+                <p className="mt-1 text-sm text-gray-500">
+                  See which campaigns are hottest right now based on overdue follow-ups, today’s
+                  work, and warm conversations.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedCampaign('all')}
+                className="inline-flex w-fit items-center rounded-full bg-gray-100 px-3 py-1.5 text-sm font-medium text-gray-700 transition hover:bg-gray-200"
+              >
+                Show all campaigns
+              </button>
+            </div>
+
+            <div className="mt-5 grid grid-cols-1 gap-3 xl:grid-cols-3">
+              {campaignInsights.length > 0 ? (
+                campaignInsights.map((insight) => (
+                  <CampaignSnapshotCard
+                    key={insight.campaign}
+                    insight={insight}
+                    selected={selectedCampaign === insight.campaign}
+                    onSelect={() => setSelectedCampaign(insight.campaign)}
+                  />
+                ))
+              ) : (
+                <div className="xl:col-span-3">
+                  <EmptyState>No campaign data available yet.</EmptyState>
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="mt-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -428,6 +480,52 @@ function SummaryCard({
         <p className="mt-2 text-sm text-gray-500">{note}</p>
       </div>
     </div>
+  );
+}
+
+function CampaignSnapshotCard({
+  insight,
+  selected,
+  onSelect,
+}: {
+  insight: CampaignInsight;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className={`rounded-2xl border p-4 text-left transition ${
+        selected
+          ? 'border-blue-300 bg-blue-50 shadow-sm shadow-blue-100'
+          : 'border-gray-200 bg-gray-50/70 hover:border-blue-200 hover:bg-white'
+      }`}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-gray-900">{insight.campaign}</p>
+          <p className="mt-1 text-sm text-gray-500">
+            {insight.active} active / {insight.total} total
+          </p>
+        </div>
+        <span className="rounded-full bg-gray-900 px-2.5 py-1 text-xs font-semibold text-white">
+          Score {insight.score}
+        </span>
+      </div>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        <MetaPill className="bg-red-100 text-red-700">{insight.overdue} overdue</MetaPill>
+        <MetaPill className="bg-amber-100 text-amber-700">{insight.dueToday} due today</MetaPill>
+        <MetaPill className="bg-emerald-100 text-emerald-700">{insight.warm} warm</MetaPill>
+        <MetaPill className="bg-slate-200 text-slate-700">{insight.won} won</MetaPill>
+        {insight.lost > 0 && <MetaPill>{insight.lost} lost</MetaPill>}
+      </div>
+
+      <p className="mt-4 text-xs font-medium uppercase tracking-[0.16em] text-gray-500">
+        {selected ? 'Currently filtered' : 'Click to focus this campaign'}
+      </p>
+    </button>
   );
 }
 
@@ -931,6 +1029,58 @@ function createFocusGroups(leads: Lead[], today: Date): FocusGroups {
       })
       .sort((a, b) => compareFocusLeads('stale', a, b, today)),
   };
+}
+
+function createCampaignInsights(leads: Lead[], today: Date): CampaignInsight[] {
+  const groups = leads.reduce<Map<string, Lead[]>>((acc, lead) => {
+    const campaign = lead.campaign?.trim();
+
+    if (!campaign) {
+      return acc;
+    }
+
+    const existing = acc.get(campaign) ?? [];
+    existing.push(lead);
+    acc.set(campaign, existing);
+    return acc;
+  }, new Map());
+
+  return [...groups.entries()]
+    .map(([campaign, campaignLeads]) => {
+      const active = campaignLeads.filter((lead) => isActiveLead(lead.status));
+      const warm = active.filter((lead) => WARM_STATUSES.has(lead.status ?? '')).length;
+      const overdue = active.filter((lead) => {
+        const followupAge = getFollowupAgeDays(lead, today);
+        return followupAge !== null && followupAge > 0;
+      }).length;
+      const dueToday = active.filter((lead) => getFollowupAgeDays(lead, today) === 0).length;
+      const won = campaignLeads.filter((lead) => lead.status === 'won').length;
+      const lost = campaignLeads.filter((lead) => lead.status === 'lost').length;
+
+      return {
+        campaign,
+        total: campaignLeads.length,
+        active: active.length,
+        overdue,
+        dueToday,
+        warm,
+        won,
+        lost,
+        score: overdue * 5 + dueToday * 3 + warm * 2 + active.length + won,
+      };
+    })
+    .sort((a, b) => {
+      if (b.score !== a.score) {
+        return b.score - a.score;
+      }
+
+      if (b.active !== a.active) {
+        return b.active - a.active;
+      }
+
+      return a.campaign.localeCompare(b.campaign);
+    })
+    .slice(0, 6);
 }
 
 function compareFocusLeads(section: FocusBucket, a: Lead, b: Lead, today: Date) {
